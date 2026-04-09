@@ -249,7 +249,7 @@ fn validate_hash_sizes(
             bail!("bad code hash size, actual: {0}, expected: 32, 48, or 64", used_hash_size)
         }
 
-        if let Some(ref config_hash) = config_hash {
+        if let Some(config_hash) = config_hash {
             if config_hash.len() != used_hash_size {
                 bail!(
                     "bad config hash size, actual: {0}, expected: {1}",
