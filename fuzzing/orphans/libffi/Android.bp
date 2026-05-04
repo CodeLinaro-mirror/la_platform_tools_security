@@ -4,9 +4,6 @@ package {
 
 cc_fuzz {
     name: "libffi_fuzz",
-    defaults: [
-        "no_bti",
-    ],
     host_supported: true,
     srcs: [
         "fuzz_ffi.cc",
