@@ -237,18 +237,32 @@ fn compare_root_public_key_in_dice_chain(
     chain1: &DiceChain,
     chain2: &DiceChain,
 ) -> ffi::BoolResult {
-    match (chain1, chain2) {
-        (
-            DiceChain(Some(ChainForm::Proper(chain1))),
-            DiceChain(Some(ChainForm::Proper(chain2))),
-        ) => {
-            let equal = chain1.root_public_key() == chain2.root_public_key();
-            ffi::BoolResult { error: "".to_string(), value: equal }
+    match (&chain1.0, &chain2.0) {
+        (Some(c1), Some(c2)) => {
+            if matches!(c1, ChainForm::Degenerate(_)) && matches!(c2, ChainForm::Degenerate(_)) {
+                return ffi::BoolResult {
+                    error: "Both DICE chains are degenerate".to_string(),
+                    value: false,
+                };
+            }
+
+            let key1 = match c1 {
+                ChainForm::Proper(p) => p.root_public_key(),
+                ChainForm::Degenerate(d) => d.public_key(),
+            };
+            let key2 = match c2 {
+                ChainForm::Proper(p) => p.root_public_key(),
+                ChainForm::Degenerate(d) => d.public_key(),
+            };
+
+            ffi::BoolResult { error: "".to_string(), value: key1 == key2 }
         }
-        _ => ffi::BoolResult {
-            error: "Two proper DICE chains were not provided".to_string(),
-            value: false,
-        },
+        (None, _) => {
+            ffi::BoolResult { error: "First DICE chain is not valid".to_string(), value: false }
+        }
+        (_, None) => {
+            ffi::BoolResult { error: "Second DICE chain is not valid".to_string(), value: false }
+        }
     }
 }
 
