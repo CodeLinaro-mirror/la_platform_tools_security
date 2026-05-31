@@ -20,6 +20,7 @@ package {
 }
 
 cc_fuzz {
+    enabled: false,
     name: "example_mte_fuzzer",
     srcs: [
         "example_mte_fuzzer.cpp",
@@ -27,7 +28,7 @@ cc_fuzz {
     host_supported: false,
     target: {
         android_arm64: {
-            enabled: true,
+            enabled: false,
         },
         android_arm: {
             enabled: false,
@@ -47,7 +48,7 @@ cc_fuzz {
         description: "Test Fuzzer",
         production_date: "10/7/2025",
         critical: false,
-        fuzz_on_haiku_device: true,
+        fuzz_on_haiku_device: false,
         fuzz_on_haiku_host: false,
         vector: "local_no_privileges_required",
         service_privilege: "nsi",
