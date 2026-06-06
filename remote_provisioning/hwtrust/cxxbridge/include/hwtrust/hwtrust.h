@@ -41,9 +41,11 @@ public:
   // whether a certificate in the DICE chain has a non-normal mode
   Result<bool> hasNonNormalMode() const noexcept;
 
-  Result<bool> componentNameContains(std::string_view value) const noexcept;
+  Result<std::string> leafComponentName() const noexcept;
 
   bool IsProper() const noexcept;
+
+  Result<int> countTrailingRkpVmMarkers(std::string_view instance) const noexcept;
 
 private:
   DiceChain(std::unique_ptr<BoxedDiceChain> chain, size_t size) noexcept;

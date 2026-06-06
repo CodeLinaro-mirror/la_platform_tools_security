@@ -5,8 +5,10 @@ use coset::CborSerializable;
 use hwtrust::dice::ChainForm;
 use hwtrust::dice::DiceMode;
 use hwtrust::dice::ProfileVersion;
+use hwtrust::dice::TrailingRkpVmMarker;
 use hwtrust::rkp::Csr as InnerCsr;
 use hwtrust::session::{DiceProfileRange, Options, RkpInstance, Session};
+use std::convert::TryInto;
 use std::str::FromStr;
 
 /// Since the AVF DICE chain combines both vendor and AOSP DICE chains, the chain doesn't rely
@@ -30,6 +32,10 @@ mod ffi {
         Vsr15,
         /// The DICE chain specified by VSR 16.
         Vsr16,
+        /// The DICE chain specified by VSR 17.
+        Vsr17,
+        /// The DICE chain specified by VSR 18.
+        Vsr18,
     }
 
     /// The result type used by [`verify_dice_chain()`]. The standard [`Result`] is currently only
@@ -59,6 +65,20 @@ mod ffi {
         value: bool,
     }
 
+    struct StringResult {
+        /// If non-empty, the description of the error that occurred.
+        error: String,
+        /// If [`error`] is empty, the leaf component name of the DICE chain.
+        value: String,
+    }
+
+    struct IntResult {
+        /// If non-empty, the description of the error that occurred.
+        error: String,
+        /// If [`error`] is empty, the count of trailing RKP VM markers.
+        value: i32,
+    }
+
     extern "Rust" {
         type DiceChain;
 
@@ -79,8 +99,8 @@ mod ffi {
             chain2: &DiceChain,
         ) -> BoolResult;
 
-        #[cxx_name = componentNameInDiceChainContains]
-        fn component_name_in_dice_chain_contains(chain: &DiceChain, substring: &str) -> BoolResult;
+        #[cxx_name = getDiceChainLeafComponentName]
+        pub fn get_dice_chain_leaf_component_name(chain: &DiceChain) -> StringResult;
 
         #[cxx_name = hasNonNormalModeInDiceChain]
         fn has_non_normal_mode_in_dice_chain(chain: &DiceChain) -> BoolResult;
@@ -113,6 +133,9 @@ mod ffi {
 
         #[cxx_name = compareChallengeInCsr]
         fn compare_challenge_in_csr(csr: &Csr, challenge: &[u8]) -> BoolResult;
+
+        #[cxx_name = countTrailingRkpVmMarkers]
+        fn count_trailing_rkp_vm_markers(chain: &DiceChain, instance: &str) -> IntResult;
     }
 }
 
@@ -125,7 +148,18 @@ impl TryInto<Options> for ffi::DiceChainKind {
             ffi::DiceChainKind::Vsr14 => Ok(Options::vsr14()),
             ffi::DiceChainKind::Vsr15 => Ok(Options::vsr15()),
             ffi::DiceChainKind::Vsr16 => Ok(Options::vsr16()),
+            ffi::DiceChainKind::Vsr17 => Ok(Options::vsr17()),
+            ffi::DiceChainKind::Vsr18 => Ok(Options::vsr18()),
             _ => Err("invalid chain kind".to_string()),
+        }
+    }
+}
+
+impl From<Result<String, String>> for ffi::StringResult {
+    fn from(res: Result<String, String>) -> Self {
+        match res {
+            Ok(value) => ffi::StringResult { value, error: "".to_string() },
+            Err(error) => ffi::StringResult { value: "".to_string(), error },
         }
     }
 }
@@ -203,47 +237,54 @@ fn compare_root_public_key_in_dice_chain(
     chain1: &DiceChain,
     chain2: &DiceChain,
 ) -> ffi::BoolResult {
-    match (chain1, chain2) {
-        (
-            DiceChain(Some(ChainForm::Proper(chain1))),
-            DiceChain(Some(ChainForm::Proper(chain2))),
-        ) => {
-            let equal = chain1.root_public_key() == chain2.root_public_key();
-            ffi::BoolResult { error: "".to_string(), value: equal }
+    match (&chain1.0, &chain2.0) {
+        (Some(c1), Some(c2)) => {
+            if matches!(c1, ChainForm::Degenerate(_)) && matches!(c2, ChainForm::Degenerate(_)) {
+                return ffi::BoolResult {
+                    error: "Both DICE chains are degenerate".to_string(),
+                    value: false,
+                };
+            }
+
+            let key1 = match c1 {
+                ChainForm::Proper(p) => p.root_public_key(),
+                ChainForm::Degenerate(d) => d.public_key(),
+            };
+            let key2 = match c2 {
+                ChainForm::Proper(p) => p.root_public_key(),
+                ChainForm::Degenerate(d) => d.public_key(),
+            };
+
+            ffi::BoolResult { error: "".to_string(), value: key1 == key2 }
         }
-        _ => ffi::BoolResult {
-            error: "Two proper DICE chains were not provided".to_string(),
-            value: false,
-        },
+        (None, _) => {
+            ffi::BoolResult { error: "First DICE chain is not valid".to_string(), value: false }
+        }
+        (_, None) => {
+            ffi::BoolResult { error: "Second DICE chain is not valid".to_string(), value: false }
+        }
     }
 }
 
-fn component_name_in_dice_chain_contains(chain: &DiceChain, substring: &str) -> ffi::BoolResult {
+fn extract_leaf_component_name(chain: &DiceChain) -> Result<String, String> {
     match chain {
-        DiceChain(Some(chain)) => match chain {
-            ChainForm::Proper(chain) => {
-                match chain
-                    .payloads()
-                    .last()
-                    .expect("leaf cert was empty")
-                    .config_desc()
-                    .component_name()
-                {
-                    Some(name) => {
-                        ffi::BoolResult { error: "".to_string(), value: name.contains(substring) }
-                    }
-                    None => ffi::BoolResult {
-                        error: "component name could not be retrieved".to_string(),
-                        value: false,
-                    },
-                }
-            }
-            ChainForm::Degenerate(_) => {
-                ffi::BoolResult { error: "DICE chain is degenerate".to_string(), value: false }
-            }
+        DiceChain(Some(inner_chain)) => match inner_chain {
+            ChainForm::Proper(proper_chain) => proper_chain
+                .payloads()
+                .last()
+                .ok_or_else(|| "leaf cert was empty".to_string())?
+                .config_desc()
+                .component_name()
+                .map(|s| s.to_string())
+                .ok_or_else(|| "component name is not a string".to_string()),
+            ChainForm::Degenerate(_) => Err("DICE chain is degenerate".to_string()),
         },
-        _ => ffi::BoolResult { error: "A DICE chain must be provided".to_string(), value: false },
+        _ => Err("A DICE chain must be provided".to_string()),
     }
+}
+
+fn get_dice_chain_leaf_component_name(chain: &DiceChain) -> ffi::StringResult {
+    extract_leaf_component_name(chain).into()
 }
 
 fn has_non_normal_mode_in_dice_chain(chain: &DiceChain) -> ffi::BoolResult {
@@ -347,5 +388,32 @@ fn compare_challenge_in_csr(csr: &Csr, challenge: &[u8]) -> ffi::BoolResult {
             ffi::BoolResult { error: "".to_string(), value: challenge == csr.challenge() }
         }
         _ => ffi::BoolResult { error: "challenge could not be compared".to_string(), value: false },
+    }
+}
+
+fn count_trailing_rkp_vm_markers(chain: &DiceChain, instance: &str) -> ffi::IntResult {
+    let Ok(rkp_instance) = RkpInstance::from_str(instance) else {
+        return ffi::IntResult { error: format!("invalid RKP instance: {instance}"), value: 0 };
+    };
+    match &chain.0 {
+        Some(ChainForm::Proper(proper_chain)) => {
+            match proper_chain.count_trailing_rkp_vm_markers(rkp_instance) {
+                Ok(marker_state) => match marker_state {
+                    TrailingRkpVmMarker::None => ffi::IntResult { error: "".to_string(), value: 0 },
+                    TrailingRkpVmMarker::ContinuousToLeaf(count) => {
+                        ffi::IntResult { error: "".to_string(), value: count.try_into().unwrap() }
+                    }
+                    TrailingRkpVmMarker::ContinuousNotToLeaf => ffi::IntResult {
+                        error: "RKP VM markers do not extend to the leaf".to_string(),
+                        value: 0,
+                    },
+                },
+                Err(e) => ffi::IntResult { error: format!("{e:#}"), value: 0 },
+            }
+        }
+        Some(ChainForm::Degenerate(_)) => ffi::IntResult { error: "".to_string(), value: 0 },
+        None => {
+            ffi::IntResult { error: "A valid DICE chain must be provided.".to_string(), value: 0 }
+        }
     }
 }

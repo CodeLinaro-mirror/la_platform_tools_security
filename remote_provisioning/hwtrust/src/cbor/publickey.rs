@@ -4,13 +4,26 @@ use crate::publickey::{EcKind, KeyAgreementPublicKey, PublicKey, SignatureKind};
 use anyhow::{anyhow, bail, ensure, Context, Result};
 use coset::cbor::value::Value;
 use coset::iana::{self, EnumI64};
-use coset::{Algorithm, CoseKey, CoseKeyBuilder, CoseSign1, KeyOperation, KeyType, Label};
+use coset::{
+    Algorithm, CoseKey, CoseKeyBuilder, CoseSign1, KeyOperation, KeyType, Label, MlDsaVariant,
+};
+use foreign_types::ForeignType;
 use openssl::bn::{BigNum, BigNumContext};
 use openssl::ec::{EcGroup, EcKey};
 use openssl::ecdsa::EcdsaSig;
+use openssl::error::ErrorStack;
 use openssl::nid::Nid;
 use openssl::pkey::{Id, PKey, Public};
 use std::collections::HashSet;
+
+#[inline]
+fn cvt_p<T>(r: *mut T) -> Result<*mut T, ErrorStack> {
+    if r.is_null() {
+        Err(ErrorStack::get())
+    } else {
+        Ok(r)
+    }
+}
 
 impl PublicKey {
     /// Create a public key from a [`CoseKey`].
@@ -72,6 +85,16 @@ impl PublicKey {
                 let y = adjust_coord(y.to_vec(), coord_len)?;
                 CoseKeyBuilder::new_ec2_pub_key(crv, x, y)
             }
+            SignatureKind::MlDsa65 => {
+                let pub_key =
+                    self.pkey().raw_public_key().context("Get ML-DSA-65 raw public key")?;
+                CoseKeyBuilder::new_mldsa_pub_key(MlDsaVariant::MlDsa65, pub_key.to_vec())
+            }
+            SignatureKind::MlDsa87 => {
+                let pub_key =
+                    self.pkey().raw_public_key().context("Get ML-DSA-87 raw public key")?;
+                CoseKeyBuilder::new_mldsa_pub_key(MlDsaVariant::MlDsa87, pub_key.to_vec())
+            }
         };
         Ok(builder
             .algorithm(iana_algorithm(self.kind()))
@@ -94,6 +117,7 @@ fn to_pkey(cose_key: &CoseKey) -> Result<PKey<Public>> {
     match cose_key.kty {
         KeyType::Assigned(iana::KeyType::OKP) => Ok(pkey_from_okp_key(cose_key)?),
         KeyType::Assigned(iana::KeyType::EC2) => Ok(pkey_from_ec2_key(cose_key)?),
+        KeyType::Assigned(iana::KeyType::AKP) => Ok(pkey_from_akp_key(cose_key)?),
         _ => bail!("Unexpected KeyType value: {:?}", cose_key.kty),
     }
 }
@@ -112,6 +136,51 @@ fn adjust_coord(mut coordinate: Vec<u8>, length: usize) -> Result<Vec<u8>> {
     }
 
     Ok(coordinate)
+}
+
+fn pkey_from_akp_key(cose_key: &CoseKey) -> Result<PKey<Public>> {
+    ensure!(cose_key.kty == KeyType::Assigned(iana::KeyType::AKP));
+    ensure_no_disallowed_labels(cose_key)?;
+    ensure!(
+        cose_key.alg == Some(Algorithm::Assigned(iana::Algorithm::ML_DSA_65))
+            || cose_key.alg == Some(Algorithm::Assigned(iana::Algorithm::ML_DSA_87))
+    );
+
+    let pub_key =
+        get_label_value_as_bytes(cose_key, Label::Int(iana::AkpKeyParameter::Pub.to_i64()))?;
+    if cose_key.alg == Some(Algorithm::Assigned(iana::Algorithm::ML_DSA_65)) {
+        ensure!(pub_key.len() == 1952, "Invalid public key length for ML-DSA-65");
+    } else {
+        ensure!(pub_key.len() == 2592, "Invalid public key length for ML-DSA-87");
+    }
+    let pkey_alg = match cose_key.alg {
+        // SAFETY: EVP_pkey_ml_dsa_65() is always safe to call.
+        Some(Algorithm::Assigned(iana::Algorithm::ML_DSA_65)) => unsafe {
+            bssl_sys::EVP_pkey_ml_dsa_65()
+        },
+        // SAFETY: EVP_pkey_ml_dsa_87() is always safe to call.
+        Some(Algorithm::Assigned(iana::Algorithm::ML_DSA_87)) => unsafe {
+            bssl_sys::EVP_pkey_ml_dsa_87()
+        },
+        _ => unreachable!("Ensured that the key uses one of the ML-DSA algorithms above."),
+    };
+
+    // SAFETY:
+    //   * Since pub_key is &[u8], its valid to read up to pub_key.len() bytes from
+    //     pub_key.as_ptr().
+    //   * pkey_alg is a valid EVP_PKEY_ALG because we got it from one of the bssl functions above.
+    //   * The length of pub_key matches the algorithm from pkey_alg.
+    //   * If there is an error, then EVP_PKEY_from_raw_public_key will return a null pointer which
+    //     is handled by cvt_p().
+    let evp_pkey = unsafe {
+        bssl_sys::EVP_PKEY_from_raw_public_key(pkey_alg, pub_key.as_ptr(), pub_key.len())
+    };
+    let pkey = cvt_p(evp_pkey).map(|p| {
+        // SAFETY: EVP_PKEY_from_raw_public_key() returns a valid EVP_PKEY if the pointer is
+        // not null.
+        unsafe { PKey::from_ptr(p) }
+    })?;
+    Ok(pkey)
 }
 
 fn pkey_from_okp_key(cose_key: &CoseKey) -> Result<PKey<Public>> {
@@ -172,6 +241,9 @@ fn ensure_no_disallowed_labels(cose_key: &CoseKey) -> Result<()> {
         KeyType::Assigned(iana::KeyType::OKP) => {
             HashSet::from([iana::OkpKeyParameter::Crv.to_i64(), iana::OkpKeyParameter::X.to_i64()])
         }
+        KeyType::Assigned(iana::KeyType::AKP) => {
+            HashSet::from([iana::AkpKeyParameter::Pub.to_i64()])
+        }
         _ => bail!("Invalid key type in COSE key"),
     };
 
@@ -217,7 +289,7 @@ fn get_label_value_as_bytes(key: &CoseKey, label: Label) -> Result<&[u8]> {
 }
 
 fn ec_cose_signature_to_der(kind: SignatureKind, signature: &[u8]) -> Result<Vec<u8>> {
-    let coord_len = ec_coord_len(kind);
+    let coord_len = ec_coord_len(kind)?;
     ensure!(signature.len() == coord_len * 2, "Unexpected signature length");
     let r = BigNum::from_slice(&signature[..coord_len]).context("Creating BigNum for r")?;
     let s = BigNum::from_slice(&signature[coord_len..]).context("Creating BigNum for s")?;
@@ -225,13 +297,14 @@ fn ec_cose_signature_to_der(kind: SignatureKind, signature: &[u8]) -> Result<Vec
     signature.to_der().context("Failed to DER encode signature")
 }
 
-fn ec_coord_len(kind: SignatureKind) -> usize {
+fn ec_coord_len(kind: SignatureKind) -> Result<usize> {
     match kind {
         SignatureKind::Ec(kind) => match kind {
-            EcKind::P256 => 32,
-            EcKind::P384 => 48,
+            EcKind::P256 => Ok(32),
+            EcKind::P384 => Ok(48),
         },
-        SignatureKind::Ed25519 => 32,
+        SignatureKind::Ed25519 => Ok(32),
+        _ => bail!("Unsupported signature kind: {:?}", kind),
     }
 }
 
@@ -240,6 +313,8 @@ fn iana_algorithm(kind: SignatureKind) -> iana::Algorithm {
         SignatureKind::Ed25519 => iana::Algorithm::EdDSA,
         SignatureKind::Ec(EcKind::P256) => iana::Algorithm::ES256,
         SignatureKind::Ec(EcKind::P384) => iana::Algorithm::ES384,
+        SignatureKind::MlDsa65 => iana::Algorithm::ML_DSA_65,
+        SignatureKind::MlDsa87 => iana::Algorithm::ML_DSA_87,
     }
 }
 
@@ -270,7 +345,7 @@ mod tests {
     }
 
     fn ec_der_signature_to_cose(kind: SignatureKind, signature: &[u8]) -> Vec<u8> {
-        let coord_len = ec_coord_len(kind);
+        let coord_len = ec_coord_len(kind).unwrap();
         let signature = EcdsaSig::from_der(signature).unwrap();
         let mut r = signature.r().to_vec_padded(coord_len.try_into().unwrap()).unwrap();
         let mut s = signature.s().to_vec_padded(coord_len.try_into().unwrap()).unwrap();
@@ -382,7 +457,7 @@ mod tests {
             let cose_key = key.to_cose_key().unwrap();
             let kind = key.kind();
             assert_eq!(kind, SignatureKind::Ed25519);
-            let expected_size = ec_coord_len(kind);
+            let expected_size = ec_coord_len(kind).unwrap();
             let x =
                 get_label_value_as_bytes(&cose_key, Label::Int(iana::OkpKeyParameter::X.to_i64()))
                     .unwrap();
@@ -405,8 +480,10 @@ mod tests {
                     curves.insert(inner);
                 }
                 SignatureKind::Ed25519 => panic!("signature kind should not be ED25519"),
+                SignatureKind::MlDsa65 => panic!("signature kind should not be MlDsa65"),
+                SignatureKind::MlDsa87 => panic!("signature kind should not be MlDsa87"),
             };
-            let expected_size = ec_coord_len(kind);
+            let expected_size = ec_coord_len(kind).unwrap();
             let x =
                 get_label_value_as_bytes(&cose_key, Label::Int(iana::Ec2KeyParameter::X.to_i64()))
                     .unwrap();

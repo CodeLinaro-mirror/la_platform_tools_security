@@ -102,8 +102,12 @@ enum VsrVersion {
     Vsr14,
     /// VSR 15 / Android V / 2024
     Vsr15,
-    /// VSR 16 / Android W / 2025
+    /// VSR 16 / Android B / 2025
     Vsr16,
+    /// VSR 17 / Android C / 26Q2
+    Vsr17,
+    /// VSR 18 / Android D / 2026
+    Vsr18,
 }
 
 fn session_from_args<F>(args: &Args, set_options: F) -> Session
@@ -115,7 +119,9 @@ where
         Some(VsrVersion::Vsr13) => Options::vsr13(),
         Some(VsrVersion::Vsr14) => Options::vsr14(),
         Some(VsrVersion::Vsr15) => Options::vsr15(),
-        Some(VsrVersion::Vsr16) => {
+        Some(VsrVersion::Vsr16) => Options::vsr16(),
+        Some(VsrVersion::Vsr17) => Options::vsr17(),
+        Some(VsrVersion::Vsr18) => {
             println!();
             println!();
             println!("  ********************************************************************");
@@ -125,7 +131,7 @@ where
             println!("  ********************************************************************");
             println!();
             println!();
-            Options::vsr16()
+            Options::vsr18()
         }
         None => Options::default(),
     };
@@ -167,7 +173,11 @@ fn verify_dice_chain(args: &Args, sub_args: &DiceChainArgs) -> Result<Option<Str
             .map(|v| fs::read(v).context(format!("Failed to read UdsCert {v}")))
             .collect::<Result<_>>()?;
 
-        rkp::Csr::parse_and_validate_uds_certs(&chain, &[(String::from("signer"), uds_certs)])?;
+        rkp::Csr::parse_and_validate_uds_certs(
+            &chain,
+            &[(String::from("signer"), uds_certs)],
+            session.options.is_factory,
+        )?;
     }
 
     Ok(match chain {

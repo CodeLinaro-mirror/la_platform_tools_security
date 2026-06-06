@@ -20,10 +20,29 @@ package {
 }
 
 cc_fuzz {
+    enabled: false,
     name: "example_mte_fuzzer",
     srcs: [
         "example_mte_fuzzer.cpp",
     ],
+    host_supported: false,
+    target: {
+        android_arm64: {
+            enabled: false,
+        },
+        android_arm: {
+            enabled: false,
+        },
+        android_x86_64: {
+            enabled: false,
+        },
+        android_x86: {
+            enabled: false,
+        },
+        android_riscv64: {
+            enabled: false,
+        },
+    },
 
     fuzz_config: {
         description: "Test Fuzzer",

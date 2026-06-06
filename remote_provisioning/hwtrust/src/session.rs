@@ -23,7 +23,7 @@ pub struct Options {
     pub allow_any_mode: bool,
     /// The RKP instance associated to the session.
     pub rkp_instance: RkpInstance,
-    /// This flag is used during DeviceInfo validation
+    /// Skips checks that wouldn't necessarily be expected to pass on DUT in the factory.
     pub is_factory: bool,
     /// Verbose output
     pub verbose: bool,
@@ -107,7 +107,7 @@ impl DiceProfileRange {
 
 impl Default for DiceProfileRange {
     fn default() -> Self {
-        Self::new(ProfileVersion::Android14, ProfileVersion::Android16)
+        Self::new(ProfileVersion::Android14, ProfileVersion::Android18)
     }
 }
 
@@ -149,7 +149,7 @@ impl Default for DeviceInfoRange {
 }
 
 impl Options {
-    /// The options use by VSR 12.
+    /// The options used by VSR 12.
     pub fn vsr12() -> Self {
         Self {
             dice_profile_range: DiceProfileRange::new(
@@ -161,7 +161,7 @@ impl Options {
         }
     }
 
-    /// The options use by VSR 13.
+    /// The options used by VSR 13.
     pub fn vsr13() -> Self {
         Self {
             dice_profile_range: DiceProfileRange::new(
@@ -173,7 +173,7 @@ impl Options {
         }
     }
 
-    /// The options use by VSR 14.
+    /// The options used by VSR 14.
     pub fn vsr14() -> Self {
         Self {
             dice_profile_range: DiceProfileRange::new(
@@ -185,7 +185,7 @@ impl Options {
         }
     }
 
-    /// The options use by VSR 15.
+    /// The options used by VSR 15.
     pub fn vsr15() -> Self {
         Self {
             dice_profile_range: DiceProfileRange::new(
@@ -197,12 +197,29 @@ impl Options {
         }
     }
 
-    /// The options use by VSR 16.
+    /// The options used by VSR 16.
     pub fn vsr16() -> Self {
         Self {
             dice_profile_range: DiceProfileRange::new(
                 ProfileVersion::Android14,
                 ProfileVersion::Android16,
+            ),
+            device_info_range: DeviceInfoRange::single(DeviceInfoVersion::V3),
+            ..Default::default()
+        }
+    }
+
+    /// The options used by VSR 17.
+    pub fn vsr17() -> Self {
+        Self::vsr16()
+    }
+
+    /// The options used by VSR 18.
+    pub fn vsr18() -> Self {
+        Self {
+            dice_profile_range: DiceProfileRange::new(
+                ProfileVersion::Android14,
+                ProfileVersion::Android18,
             ),
             device_info_range: DeviceInfoRange::single(DeviceInfoVersion::V3),
             ..Default::default()
