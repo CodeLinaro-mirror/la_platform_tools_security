@@ -5,15 +5,15 @@ use crate::cbor::{canonicalize_map, serialize, value_from_bytes};
 use crate::dice::ChainForm;
 use crate::rkp::{Csr, CsrPayload, DeviceInfo, DeviceInfoVersion, KeysToSign, ProtectedData};
 use crate::session::{DeviceInfoRange, RkpInstance, Session};
-use anyhow::{anyhow, bail, ensure, Context, Result};
-use base64::{prelude::BASE64_STANDARD, Engine};
+use anyhow::{Context, Result, anyhow, bail, ensure};
+use base64::{Engine, prelude::BASE64_STANDARD};
 use ciborium::value::Value;
 use coset::{AsCborValue, CoseKey};
 use openssl::pkey::Id;
 use openssl::stack::Stack;
 use openssl::x509::store::X509StoreBuilder;
 use openssl::x509::verify::X509VerifyFlags;
-use openssl::x509::{X509StoreContext, X509};
+use openssl::x509::{X509, X509StoreContext};
 
 const VERSION_OR_DEVICE_INFO_INDEX: usize = 0;
 
@@ -202,11 +202,8 @@ impl Csr {
         let uds_certs = FieldValue::from_optional_value("UdsCerts", csr.pop()).into_map()?;
 
         let dice_chain = ChainForm::from_value(session, raw_dice_chain)?;
-        let uds_certs = Self::parse_and_validate_uds_certs_from_value(
-            &dice_chain,
-            uds_certs,
-            session.options.is_factory,
-        )?;
+        let uds_certs =
+            Self::parse_and_validate_uds_certs_from_value(&dice_chain, uds_certs, session)?;
 
         let signing_key = dice_chain.leaf_public_key();
         signing_key.verify_cose_sign1(&signed_data, &[]).context("verifying SignedData failed")?;
@@ -236,7 +233,7 @@ impl Csr {
     fn parse_and_validate_uds_certs_from_value(
         dice_chain: &ChainForm,
         uds_certs_value: Vec<(Value, Value)>,
-        is_factory: bool,
+        session: &Session,
     ) -> Result<HashMap<String, Vec<X509>>> {
         let mut uds_certs = Vec::new();
         for (signer, der_certs) in uds_certs_value {
@@ -253,14 +250,14 @@ impl Csr {
             uds_certs.push((signer, der_certs));
         }
 
-        Self::parse_and_validate_uds_certs(dice_chain, &uds_certs, is_factory)
+        Self::parse_and_validate_uds_certs(dice_chain, &uds_certs, session)
     }
 
     /// Validate UDS cert chains.
     pub fn parse_and_validate_uds_certs(
         dice_chain: &ChainForm,
         uds_certs: &[(String, Vec<Vec<u8>>)],
-        is_factory: bool,
+        session: &Session,
     ) -> Result<HashMap<String, Vec<X509>>> {
         let expected_uds = match dice_chain {
             ChainForm::Degenerate(chain) => chain.public_key(),
@@ -268,13 +265,29 @@ impl Csr {
         }
         .pkey();
 
+        let custom_trust_anchors = session
+            .options
+            .uds_trust_anchors
+            .iter()
+            .map(|bytes| {
+                X509::from_pem(bytes)
+                    .or_else(|_| X509::from_der(bytes))
+                    .context("Unable to parse custom UDS trust anchor as PEM or DER")
+            })
+            .collect::<Result<Vec<X509>>>()?;
+
         let mut parsed = HashMap::new();
         for (signer, der_certs) in uds_certs {
             let x509_certs = der_certs
                 .iter()
                 .map(|v| X509::from_der(v).context("Unable to parse DER X509Certificate"))
                 .collect::<Result<Vec<X509>>>()?;
-            Self::validate_uds_cert_path(signer, &x509_certs, is_factory)?;
+            Self::validate_uds_cert_path(
+                signer,
+                &x509_certs,
+                session.options.is_factory,
+                &custom_trust_anchors,
+            )?;
             ensure!(
                 x509_certs.last().unwrap().public_key()?.public_eq(expected_uds),
                 "UdsCert leaf for SignerName '{signer}' does not match the DICE chain root"
@@ -288,11 +301,13 @@ impl Csr {
         Ok(parsed)
     }
 
-    fn validate_uds_cert_path(signer: &String, certs: &Vec<X509>, is_factory: bool) -> Result<()> {
-        ensure!(
-            certs.len() > 1,
-            "Certificate chain for signer '{signer}' is too short: {certs:#?}"
-        );
+    fn validate_uds_cert_path(
+        signer: &String,
+        certs: &Vec<X509>,
+        is_factory: bool,
+        custom_trust_anchors: &[X509],
+    ) -> Result<()> {
+        ensure!(!certs.is_empty(), "Certificate chain for signer '{signer}' is empty");
 
         for cert in certs {
             let id = cert.public_key()?.id();
@@ -302,21 +317,46 @@ impl Csr {
             );
         }
 
-        // OpenSSL wants us to split up root trust anchor, leaf, and intermediates
+        if custom_trust_anchors.is_empty() {
+            ensure!(
+                certs.len() > 1,
+                "Certificate chain for signer '{signer}' is too short: {certs:#?}"
+            );
+        }
+
         let mut certs_copy = certs.clone();
         let leaf = certs_copy.pop().unwrap();
         let mut intermediates = Stack::new()?;
+
         while certs_copy.len() > 1 {
             intermediates.push(certs_copy.pop().unwrap())?;
         }
-        let root = certs_copy.pop().unwrap();
+        let root = if !custom_trust_anchors.is_empty() {
+            // If only a root cert was provided, certs_copy will be empty.
+            if let Some(last_cert) = certs_copy.pop() {
+                intermediates.push(last_cert)?;
+            }
+            None
+        } else {
+            // Already ensured certs_copy started with >1 entry when no
+            // custom_trust_anchors were provided.
+            Some(certs_copy.pop().unwrap())
+        };
 
         let mut root_store_builder = X509StoreBuilder::new()?;
-        root_store_builder.add_cert(root.clone())?;
+        if let Some(r) = root.clone() {
+            root_store_builder.add_cert(r)?;
+        }
+        for anchor in custom_trust_anchors {
+            root_store_builder.add_cert(anchor.clone())?;
+        }
 
-        // If the chain does not have a root certificate, allow verification to pass with a partial
-        // chain.
-        if std::cmp::Ordering::Equal != root.subject_name().try_cmp(root.issuer_name())? {
+        let set_partial_chain = if let Some(ref r) = root {
+            std::cmp::Ordering::Equal != r.subject_name().try_cmp(r.issuer_name())?
+        } else {
+            true
+        };
+        if set_partial_chain {
             root_store_builder.set_flags(X509VerifyFlags::PARTIAL_CHAIN)?;
         }
 
@@ -346,7 +386,17 @@ impl Csr {
 
             if let Some(chain) = context.chain() {
                 // OpenSSL returns the leaf at the bottom of the stack.
-                if !chain.iter().rev().eq(certs.iter()) {
+                if !custom_trust_anchors.is_empty() {
+                    // OpenSSL returns the verified chain starting from the leaf. Since the custom
+                    // trust anchor might not be in the input `certs`, the verified `chain` can be
+                    // longer than `certs`. We zip them to compare only the common elements.
+                    if !chain.iter().zip(certs.iter().rev()).all(|(c, v)| c == v) {
+                        let chain_vec: Vec<_> = chain.iter().rev().map(|r| r.to_owned()).collect();
+                        return Ok(Err(anyhow!(
+                            "Verified chain doesn't match input: {chain_vec:#?} vs {certs:#?}"
+                        )));
+                    }
+                } else if !chain.iter().rev().eq(certs.iter()) {
                     let chain: Vec<_> = chain.iter().rev().map(|r| r.to_owned()).collect();
                     return Ok(Err(anyhow!(
                         "Verified chain doesn't match input: {chain:#?} vs {certs:#?}"
@@ -556,7 +606,8 @@ mod tests {
         let root = X509::from_pem(VALID_UDS_CHAIN[2].as_bytes()).unwrap();
         let certs = vec![root, intermediate, leaf];
         let signer = "Test Signer".to_string();
-        let result = Csr::validate_uds_cert_path(&signer, &certs, /* is_factory= */ false);
+        let result =
+            Csr::validate_uds_cert_path(&signer, &certs, /* is_factory= */ false, &[]);
         assert!(result.is_ok());
     }
 
@@ -574,7 +625,7 @@ mod tests {
         let certs = vec![invalid_root.clone(), intermediate.clone(), leaf.clone()];
         let signer = "Test Signer".to_string();
         let error =
-            Csr::validate_uds_cert_path(&signer, &certs, /* is_factory= */ false).unwrap_err();
+            Csr::validate_uds_cert_path(&signer, &certs, /* is_factory= */ false, &[]).unwrap_err();
         assert!(error.to_string().contains("certificate signature failure"));
 
         let mut intermediates = Stack::new().unwrap();
@@ -640,8 +691,59 @@ mod tests {
         let leaf = X509::from_pem(VALID_DESKTOP_UDS_CHAIN[1].as_bytes()).unwrap();
         let certs = vec![intermediate, leaf];
         let signer = "Test Signer".to_string();
-        let result = Csr::validate_uds_cert_path(&signer, &certs, /* is_factory= */ false);
+        let result =
+            Csr::validate_uds_cert_path(&signer, &certs, /* is_factory= */ false, &[]);
         assert!(result.is_ok());
+    }
+
+    #[test]
+    fn verify_with_custom_trust_anchor() {
+        let leaf = X509::from_pem(VALID_UDS_CHAIN[0].as_bytes()).unwrap();
+        let intermediate = X509::from_pem(VALID_UDS_CHAIN[1].as_bytes()).unwrap();
+        let root = X509::from_pem(VALID_UDS_CHAIN[2].as_bytes()).unwrap();
+        let signer = "Test Signer".to_string();
+
+        // 1. Pass only [leaf] and custom_trust_anchor = Some(intermediate). Should pass.
+        let certs1 = vec![leaf.clone()];
+        let result1 = Csr::validate_uds_cert_path(
+            &signer,
+            &certs1,
+            /* is_factory= */ false,
+            std::slice::from_ref(&intermediate),
+        );
+        assert!(result1.is_ok());
+
+        // 2. Pass [intermediate, leaf] and custom_trust_anchor = Some(root). Should pass.
+        let certs2 = vec![intermediate.clone(), leaf.clone()];
+        let result2 = Csr::validate_uds_cert_path(
+            &signer,
+            &certs2,
+            /* is_factory= */ false,
+            std::slice::from_ref(&root),
+        );
+        assert!(result2.is_ok());
+
+        // 3. Pass only [leaf] and custom_trust_anchor = Some(root). Should fail (missing intermediate).
+        let certs3 = vec![leaf.clone()];
+        let result3 = Csr::validate_uds_cert_path(
+            &signer,
+            &certs3,
+            /* is_factory= */ false,
+            std::slice::from_ref(&root),
+        );
+        assert!(result3.is_err());
+        assert!(result3.unwrap_err().to_string().contains("Cert failed to verify"));
+
+        // 4. Pass [leaf] and custom_trust_anchor = Some(wrong). Should fail.
+        let wrong_anchor = X509::from_pem(VALID_DESKTOP_UDS_CHAIN[0].as_bytes()).unwrap();
+        let certs4 = vec![leaf.clone()];
+        let result4 = Csr::validate_uds_cert_path(
+            &signer,
+            &certs4,
+            /* is_factory= */ false,
+            std::slice::from_ref(&wrong_anchor),
+        );
+        assert!(result4.is_err());
     }
 }
 

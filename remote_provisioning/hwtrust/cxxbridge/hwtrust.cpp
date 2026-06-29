@@ -113,11 +113,23 @@ Csr::Csr(std::unique_ptr<BoxedCsr> csr, DiceChain::Kind kind, std::string_view i
 
 Csr::Csr(Csr&& other) : Csr(std::move(other.mCsr), other.mKind, std::move(other.mInstance)) {}
 
-Result<Csr> Csr::validate(const std::vector<uint8_t>& request, DiceChain::Kind kind, bool isFactory,
-    bool allowAnyMode, std::string_view instance) noexcept {
+Result<Csr> Csr::validate(const std::vector<uint8_t>& request,
+                          DiceChain::Kind kind, bool isFactory,
+                          bool allowAnyMode, std::string_view instance,
+                          const std::vector<std::vector<uint8_t>>& udsTrustAnchors) noexcept {
     rust::DiceChainKind chainKind = convertKind(kind);
+    ::rust::Vec<rust::TrustAnchor> rustAnchors;
+    for (const auto& anchor : udsTrustAnchors) {
+        ::rust::Vec<uint8_t> rustBytes;
+        rustBytes.reserve(anchor.size());
+        for (uint8_t b : anchor) {
+            rustBytes.push_back(b);
+        }
+        rustAnchors.push_back({std::move(rustBytes)});
+    }
     auto result = rust::validateCsr(
-        {request.data(), request.size()}, chainKind, isFactory, allowAnyMode, instance.data());
+        {request.data(), request.size()}, chainKind, isFactory, allowAnyMode,
+        instance.data(), std::move(rustAnchors));
     if (!result.error.empty()) {
         return Error() << static_cast<std::string>(result.error);
     }

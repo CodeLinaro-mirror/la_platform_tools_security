@@ -1,6 +1,6 @@
 //! A tool for handling data related to the hardware root-of-trust.
 
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand, ValueEnum};
 use hwtrust::dice;
 use hwtrust::dice::ChainForm;
@@ -176,7 +176,7 @@ fn verify_dice_chain(args: &Args, sub_args: &DiceChainArgs) -> Result<Option<Str
         rkp::Csr::parse_and_validate_uds_certs(
             &chain,
             &[(String::from("signer"), uds_certs)],
-            session.options.is_factory,
+            &session,
         )?;
     }
 
