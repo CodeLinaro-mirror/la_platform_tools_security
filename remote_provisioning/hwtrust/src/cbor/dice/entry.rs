@@ -7,12 +7,12 @@ use crate::dice::{
 };
 use crate::publickey::PublicKey;
 use crate::session::Session;
-use anyhow::{anyhow, bail, ensure, Context, Result};
+use anyhow::{Context, Result, anyhow, bail, ensure};
 use ciborium::value::Value;
 use coset::{AsCborValue, CoseSign1};
 use openssl::sha::{sha256, sha384, sha512};
-use std::collections::hash_map::Entry::{Occupied, Vacant};
 use std::collections::HashMap;
+use std::collections::hash_map::Entry::{Occupied, Vacant};
 use std::str::FromStr;
 
 const ISS: i64 = 1;
@@ -157,8 +157,14 @@ impl PayloadFields {
                 ProfileVersion::from_str(&profile_name).with_context(|| profile_name.clone())?
             }
         };
+
+        // For Widevine, allow any profile version even if the session's profile range
+        // doesn't contain it.
+        let is_valid_profile_version = session.options.dice_profile_range.contains(profile_version)
+            || session.options.rkp_instance == crate::session::RkpInstance::Widevine;
+
         ensure!(
-            session.options.dice_profile_range.contains(profile_version),
+            is_valid_profile_version,
             "profile version \"{profile_version}\" is less than \"{}\" or greater than \"{}\"",
             session.options.dice_profile_range.start(),
             session.options.dice_profile_range.end(),
@@ -466,11 +472,11 @@ mod tests {
     use super::*;
     use crate::cbor::dice::KeyOpsType;
     use crate::cbor::serialize;
-    use crate::publickey::testkeys::{PrivateKey, ED25519_KEY_PEM};
+    use crate::publickey::testkeys::{ED25519_KEY_PEM, PrivateKey};
     use crate::session::{DiceProfileRange, Options};
     use ciborium::cbor;
-    use coset::iana::{self, EnumI64};
     use coset::CborSerializable;
+    use coset::iana::{self, EnumI64};
     use std::collections::HashMap;
 
     const ALLOW_ANY_MODE: bool = true;
@@ -1338,6 +1344,46 @@ mod tests {
         fields.insert(PROFILE_NAME, Value::from("android.14"));
         let entries = encode_fields(fields.clone());
         PayloadFields::extract_profile_version(&session, &entries).unwrap_err();
+        fields.insert(PROFILE_NAME, Value::from("android.16"));
+        let entries = encode_fields(fields);
+        PayloadFields::extract_profile_version(&session, &entries).unwrap_err();
+    }
+
+    #[test]
+    fn extract_profile_version_out_of_range_allowed_for_widevine() {
+        let session = Session {
+            options: Options {
+                dice_profile_range: DiceProfileRange::new(
+                    ProfileVersion::Android14,
+                    ProfileVersion::Android15,
+                ),
+                rkp_instance: crate::session::RkpInstance::Widevine,
+                ..Default::default()
+            },
+        };
+        for version_str in ["android.13", "android.16"] {
+            let mut fields = valid_payload_fields();
+            fields.insert(PROFILE_NAME, Value::from(version_str));
+            let entries = encode_fields(fields);
+            let profile_version =
+                PayloadFields::extract_profile_version(&session, &entries).unwrap();
+            assert_eq!(profile_version, ProfileVersion::from_str(version_str).unwrap());
+        }
+    }
+
+    #[test]
+    fn extract_profile_version_out_of_range_not_allowed_for_default() {
+        let session = Session {
+            options: Options {
+                dice_profile_range: DiceProfileRange::new(
+                    ProfileVersion::Android14,
+                    ProfileVersion::Android15,
+                ),
+                rkp_instance: crate::session::RkpInstance::Default,
+                ..Default::default()
+            },
+        };
+        let mut fields = valid_payload_fields();
         fields.insert(PROFILE_NAME, Value::from("android.16"));
         let entries = encode_fields(fields);
         PayloadFields::extract_profile_version(&session, &entries).unwrap_err();
