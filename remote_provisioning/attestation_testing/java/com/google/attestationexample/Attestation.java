@@ -37,7 +37,7 @@ public class Attestation {
     static final int ATTESTATION_CHALLENGE_INDEX = 4;
     static final int UNIQUE_ID_INDEX = 5;
     static final int SW_ENFORCED_INDEX = 6;
-    static final int TEE_ENFORCED_INDEX = 7;
+    static final int HARDWARE_ENFORCED_INDEX = 7;
 
     public static final int KM_SECURITY_LEVEL_SOFTWARE = 0;
     public static final int KM_SECURITY_LEVEL_TRUSTED_ENVIRONMENT = 1;
@@ -51,7 +51,7 @@ public class Attestation {
     private final byte[] attestationChallenge;
     private final byte[] uniqueId;
     private final AuthorizationList softwareEnforced;
-    private final AuthorizationList teeEnforced;
+    private final AuthorizationList hardwareEnforced;
 
 
     /**
@@ -72,7 +72,7 @@ public class Attestation {
             attestationChallenge = null;
             uniqueId = null;
             softwareEnforced = null;
-            teeEnforced = null;
+            hardwareEnforced = null;
             return;
         }
 
@@ -92,7 +92,7 @@ public class Attestation {
         uniqueId = Asn1Utils.getByteArrayFromAsn1(seq.getObjectAt(Attestation.UNIQUE_ID_INDEX));
 
         softwareEnforced = new AuthorizationList(seq.getObjectAt(SW_ENFORCED_INDEX));
-        teeEnforced = new AuthorizationList(seq.getObjectAt(TEE_ENFORCED_INDEX));
+        hardwareEnforced = new AuthorizationList(seq.getObjectAt(HARDWARE_ENFORCED_INDEX));
     }
 
     public static String securityLevelToString(int attestationSecurityLevel) {
@@ -136,8 +136,8 @@ public class Attestation {
         return softwareEnforced;
     }
 
-    public AuthorizationList getTeeEnforced() {
-        return teeEnforced;
+    public AuthorizationList getHardwareEnforced() {
+        return hardwareEnforced;
     }
 
     @Override
@@ -163,10 +163,10 @@ public class Attestation {
             s.append("\nUnique ID (base64): [" + BaseEncoding.base64().encode(uniqueId) + "]");
         }
 
-        s.append("\n\n-- SW enforced --");
+        s.append("\n\n-- Software enforced --");
         s.append(softwareEnforced);
-        s.append("\n\n-- TEE enforced --");
-        s.append(teeEnforced);
+        s.append("\n\n-- Hardware enforced --");
+        s.append(hardwareEnforced);
         s.append("\n");
 
         return s.toString();
