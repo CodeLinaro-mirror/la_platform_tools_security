@@ -277,7 +277,7 @@ public class AttestationTest extends AsyncTask<Void, String, Void> {
 
 
     private void checkRootOfTrust(Attestation attestation) {
-        RootOfTrust rootOfTrust = attestation.getTeeEnforced().getRootOfTrust();
+        RootOfTrust rootOfTrust = attestation.getHardwareEnforced().getRootOfTrust();
         if (rootOfTrust == null) {
             Log.e(FAIL, "Root of trust is null");
             return;
