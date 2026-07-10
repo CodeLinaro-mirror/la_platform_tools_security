@@ -1,9 +1,10 @@
-/// Tests for the usage of BoringSSL in the hwtrust tool.
-use anyhow::{anyhow, Result};
+//! Tests for the usage of BoringSSL in the hwtrust tool.
+
+use anyhow::{Result, anyhow};
 use coset::cbor::value::Value;
 use coset::iana::{self, EnumI64};
 use coset::{CoseKey, CoseKeyBuilder, Label, MlDsaVariant};
-use rand::RngCore;
+use rand::prelude::*;
 
 /// Tests that an mldsa65 public key can be generated.
 #[test]
