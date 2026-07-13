@@ -5,13 +5,23 @@ fn hwtrust_bin() -> &'static str {
     option_env!("CARGO_BIN_EXE_hwtrust").unwrap_or("./hwtrust")
 }
 
+fn assert_success(output: std::process::Output) {
+    if !output.status.success() {
+        panic!(
+            "assertion failed: output.status.success()\nstdout: {}\nstderr: {}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+}
+
 #[test]
 fn exit_code_for_good_chain() {
     let output = Command::new(hwtrust_bin())
         .args(["dice-chain", "--allow-any-mode", "testdata/dice/valid_ed25519.chain"])
         .output()
         .unwrap();
-    assert!(output.status.success());
+    assert_success(output);
 }
 
 #[test]
@@ -39,7 +49,7 @@ fn factory_csr_multiple_valid_csrs_succeeds() {
         .args(["factory-csr", "testdata/factory_csr/all_versions_valid.json"])
         .output()
         .unwrap();
-    assert!(output.status.success());
+    assert_success(output);
 }
 
 #[test]
@@ -73,7 +83,7 @@ fn factory_csr_one_invalid_csr_of_multiple_fails() {
 fn exit_code_for_good_csr() {
     let output =
         Command::new(hwtrust_bin()).args(["csr", "testdata/csr/valid_csr.cbor"]).output().unwrap();
-    assert!(output.status.success());
+    assert_success(output);
 }
 
 #[test]

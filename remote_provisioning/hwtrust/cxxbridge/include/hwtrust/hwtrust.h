@@ -58,8 +58,10 @@ struct BoxedCsr;
 
 class Csr final {
 public:
-  static Result<Csr> validate(const std::vector<uint8_t>& csr, DiceChain::Kind kind, bool isFactory,
-    bool allowAnyMode, std::string_view instance) noexcept;
+  static Result<Csr> validate(
+      const std::vector<uint8_t>& csr, DiceChain::Kind kind, bool isFactory,
+      bool allowAnyMode, std::string_view instance,
+      const std::vector<std::vector<uint8_t>>& udsTrustAnchors = {}) noexcept;
 
   ~Csr();
   Csr(Csr&&);

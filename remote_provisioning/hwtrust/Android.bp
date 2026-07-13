@@ -78,6 +78,7 @@ rust_defaults {
 rust_binary {
     name: "hwtrust",
     defaults: ["hwtrust_defaults"],
+    prefer_rlib: true,
     target: {
         host: {
             compile_multilib: "first",
