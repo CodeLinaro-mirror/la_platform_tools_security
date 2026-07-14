@@ -29,6 +29,8 @@ pub struct Options {
     pub verbose: bool,
     /// Expected DeviceInfo version(s)
     pub device_info_range: DeviceInfoRange,
+    /// Custom UDS trust anchor certificates (DER-encoded)
+    pub uds_trust_anchors: Vec<Vec<u8>>,
 }
 
 /// The set of RKP instances associated to the session.

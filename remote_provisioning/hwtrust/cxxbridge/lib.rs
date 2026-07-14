@@ -22,6 +22,10 @@ const AVF_DICE_PROFILE_VERSION: ProfileVersion = ProfileVersion::Android16;
 #[allow(unsafe_op_in_unsafe_fn)]
 #[cxx::bridge(namespace = "hwtrust::rust")]
 mod ffi {
+    struct TrustAnchor {
+        bytes: Vec<u8>,
+    }
+
     /// The set of validation rules to apply.
     enum DiceChainKind {
         /// The DICE chain specified by VSR 13.
@@ -117,6 +121,7 @@ mod ffi {
             is_factory: bool,
             allow_any_mode: bool,
             instance: &str,
+            uds_trust_anchors: Vec<TrustAnchor>,
         ) -> ValidateCsrResult;
 
         #[cxx_name = getDiceChainFromCsr]
@@ -201,7 +206,7 @@ fn verify_dice_chain(
                 error: e,
                 chain: Box::new(DiceChain(None)),
                 len: 0,
-            }
+            };
         }
     };
 
@@ -321,10 +326,13 @@ fn validate_csr(
     is_factory: bool,
     allow_any_mode: bool,
     instance: &str,
+    uds_trust_anchors: Vec<ffi::TrustAnchor>,
 ) -> ffi::ValidateCsrResult {
+    let trust_anchors: Vec<Vec<u8>> = uds_trust_anchors.into_iter().map(|a| a.bytes).collect();
     let session = match new_session(kind, instance, |o| {
         o.allow_any_mode = allow_any_mode;
         o.is_factory = is_factory;
+        o.uds_trust_anchors = trust_anchors.clone();
     }) {
         Ok(session) => session,
         Err(e) => return ffi::ValidateCsrResult { error: e, csr: Box::new(Csr(None)) },
