@@ -100,8 +100,8 @@ fn exit_code_for_good_chain_with_uds_certs() {
             "dice-chain",
             "testdata/dice/v3_p256_valid_with_uds_certs.chain",
             "--uds-certs",
-            "testdata/uds/v3_p256_valid_with_uds_certs.uds.0",
-            "testdata/uds/v3_p256_valid_with_uds_certs.uds.1",
+            "testdata/uds/v3_p256_valid_with_uds_certs.uds.0.der",
+            "testdata/uds/v3_p256_valid_with_uds_certs.uds.1.der",
         ])
         .output()
         .unwrap();
@@ -115,8 +115,50 @@ fn exit_code_for_mismatched_chain_with_uds_certs() {
             "dice-chain",
             "testdata/dice/v3_p256_mismatched_uds_certs.chain",
             "--uds-certs",
-            "testdata/uds/v3_p256_mismatched_uds_certs.uds.0",
-            "testdata/uds/v3_p256_mismatched_uds_certs.uds.1",
+            "testdata/uds/v3_p256_mismatched_uds_certs.uds.0.der",
+            "testdata/uds/v3_p256_mismatched_uds_certs.uds.1.der",
+        ])
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+}
+
+#[test]
+fn factory_csr_with_uds_intermediate_path_dir_succeeds() {
+    let output = Command::new(hwtrust_bin())
+        .args([
+            "factory-csr",
+            "--uds-intermediate-path",
+            "testdata/uds",
+            "testdata/factory_csr/v3_p256_valid_with_uds_certs.json",
+        ])
+        .output()
+        .unwrap();
+    assert_success(output);
+}
+
+#[test]
+fn factory_csr_with_uds_intermediate_path_file_succeeds() {
+    let output = Command::new(hwtrust_bin())
+        .args([
+            "factory-csr",
+            "--uds-intermediate-path",
+            "testdata/uds/v3_p256_valid_with_uds_certs.uds.0.der",
+            "testdata/factory_csr/v3_p256_valid_with_uds_certs.json",
+        ])
+        .output()
+        .unwrap();
+    assert_success(output);
+}
+
+#[test]
+fn factory_csr_with_invalid_uds_intermediate_path_fails() {
+    let output = Command::new(hwtrust_bin())
+        .args([
+            "factory-csr",
+            "--uds-intermediate-path",
+            "non_existent_directory",
+            "testdata/factory_csr/v3_p256_valid_with_uds_certs.json",
         ])
         .output()
         .unwrap();

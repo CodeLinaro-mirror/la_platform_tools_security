@@ -8,6 +8,7 @@ use hwtrust::log_verbose;
 use hwtrust::rkp;
 use hwtrust::session::{Options, RkpInstance, Session};
 use std::io::BufRead;
+use std::path::{Path, PathBuf};
 use std::{fs, io};
 
 #[derive(Parser)]
@@ -73,6 +74,10 @@ struct FactoryCsrArgs {
     /// Allow non-normal DICE chain modes.
     #[clap(long)]
     allow_any_mode: bool,
+    /// Path to the DER/PEM-encoded UDS intermediate certificate file or directory containing such files.
+    /// If provided these certificates will be used to verify the UDS certificate chain.
+    #[clap(long)]
+    uds_intermediate_path: Option<PathBuf>,
 }
 
 #[derive(Parser)]
@@ -110,9 +115,50 @@ enum VsrVersion {
     Vsr18,
 }
 
+fn is_cert_file(path: &Path) -> bool {
+    let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
+        return false;
+    };
+    matches!(ext, "der" | "crt" | "pem" | "cer")
+}
+
+fn read_certs_from_path(path: &Path) -> Result<Vec<Vec<u8>>> {
+    if !path.exists() {
+        bail!("Path does not exist: {}", path.display());
+    }
+
+    if !(path.is_dir() || path.is_file()) {
+        bail!("Path is neither a file nor a directory: {}", path.display());
+    }
+
+    fn read_file(file: &Path) -> Result<Vec<u8>> {
+        fs::read(file).with_context(|| format!("Failed to read file {}", file.display()))
+    }
+
+    if path.is_file() {
+        return Ok(vec![read_file(path)?]);
+    };
+
+    let mut certs = Vec::new();
+    let dir_entries = fs::read_dir(path)
+        .with_context(|| format!("Failed to read directory {}", path.display()))?;
+
+    for entry in dir_entries {
+        let entry = entry.with_context(|| format!("Failed to read entry in {}", path.display()))?;
+        let entry_path = entry.path();
+        if entry_path.is_file() && is_cert_file(&entry_path) {
+            certs.push(read_file(&entry_path)?);
+        }
+    }
+    if certs.is_empty() {
+        bail!("No certificate files found in directory: {}", path.display());
+    }
+    Ok(certs)
+}
+
 fn session_from_args<F>(args: &Args, set_options: F) -> Session
 where
-    F: Fn(&mut Options),
+    F: FnOnce(&mut Options),
 {
     let mut options = match args.vsr {
         Some(VsrVersion::Vsr12) => Options::vsr12(),
@@ -191,7 +237,14 @@ favor of full DICE chains, rooted in ROM, that measure the system's boot compone
 }
 
 fn parse_factory_csr(args: &Args, sub_args: &FactoryCsrArgs) -> Result<Option<String>> {
-    let session = session_from_args(args, |o| o.allow_any_mode = sub_args.allow_any_mode);
+    let uds_trust_anchors =
+        sub_args.uds_intermediate_path.as_deref().map(read_certs_from_path).transpose()?;
+    let session = session_from_args(args, |o| {
+        o.allow_any_mode = sub_args.allow_any_mode;
+        if let Some(anchors) = uds_trust_anchors {
+            o.uds_trust_anchors = anchors;
+        };
+    });
     let input = &fs::File::open(&sub_args.csr_file)?;
     let mut csr_count = 0;
     for line in io::BufReader::new(input).lines() {
@@ -224,9 +277,71 @@ fn parse_csr(args: &Args, sub_args: &CsrArgs) -> Result<Option<String>> {
 mod tests {
     use super::*;
     use clap::CommandFactory;
+    use tempfile::tempdir;
 
     #[test]
     fn verify_command() {
         Args::command().debug_assert();
+    }
+
+    #[test]
+    fn is_cert_file_match_extensions() {
+        assert!(is_cert_file(Path::new("cert.der")));
+        assert!(is_cert_file(Path::new("cert.crt")));
+        assert!(is_cert_file(Path::new("cert.pem")));
+        assert!(is_cert_file(Path::new("cert.cer")));
+        assert!(is_cert_file(Path::new("path/to/my_cert.der")));
+
+        assert!(!is_cert_file(Path::new("cert.txt")));
+        assert!(!is_cert_file(Path::new("cert.json")));
+        assert!(!is_cert_file(Path::new("cert.uds.0")));
+        assert!(!is_cert_file(Path::new("cert")));
+    }
+
+    #[test]
+    fn read_certs_from_path_non_existent() {
+        let result = read_certs_from_path(Path::new("non_existent_file_path_xyz"));
+        assert!(result.is_err());
+        assert!(result.unwrap_err().to_string().contains("Path does not exist"));
+    }
+
+    #[test]
+    fn read_certs_from_path_single_file() {
+        let dir = tempdir().unwrap();
+        let file_path = dir.path().join("test_cert.pem");
+        let content = b"test certificate bytes";
+        fs::write(&file_path, content).unwrap();
+
+        let certs = read_certs_from_path(&file_path).unwrap();
+        assert_eq!(certs, vec![content.to_vec()]);
+    }
+
+    #[test]
+    fn read_certs_from_path_dir() {
+        let dir = tempdir().unwrap();
+        let cert1_path = dir.path().join("cert1.pem");
+        let cert2_path = dir.path().join("cert2.der");
+        let non_cert_path = dir.path().join("ignored.txt");
+        let sub_dir_path = dir.path().join("sub_dir");
+
+        fs::write(&cert1_path, b"cert1 content").unwrap();
+        fs::write(&cert2_path, b"cert2 content").unwrap();
+        fs::write(&non_cert_path, b"ignored content").unwrap();
+        fs::create_dir(&sub_dir_path).unwrap();
+
+        let certs = read_certs_from_path(dir.path()).unwrap();
+        assert_eq!(certs.len(), 2);
+        assert!(certs.contains(&b"cert1 content".to_vec()));
+        assert!(certs.contains(&b"cert2 content".to_vec()));
+    }
+
+    #[test]
+    fn read_certs_from_path_dir_no_certs() {
+        let dir = tempdir().unwrap();
+        let non_cert_path = dir.path().join("notes.txt");
+        fs::write(&non_cert_path, b"some text").unwrap();
+
+        let result = read_certs_from_path(dir.path());
+        assert!(result.is_err());
     }
 }

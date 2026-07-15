@@ -95,6 +95,9 @@ rust_test {
     name: "hwtrust_tests",
     defaults: ["hwtrust_defaults"],
     test_suites: ["general-tests"],
+    rustlibs: [
+        "libtempfile",
+    ],
 }
 
 rust_test {
