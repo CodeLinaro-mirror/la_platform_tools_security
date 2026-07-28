@@ -1,7 +1,6 @@
 # Code owners for various security-related things on Android.
 
 # Sanitizers
-pcc@google.com
 fmayer@google.com
 
 
