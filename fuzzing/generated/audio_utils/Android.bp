@@ -2,8 +2,25 @@ package {
     default_team: "trendy_team_attack_tools",
 }
 
+cc_defaults {
+    name: "audio_utils_fuzz_defaults",
+    fuzz_config: {
+        cc: [
+            "cobark@google.com",
+        ],
+        componentid: 330367,
+        hotlists: ["4593311"],
+        triage_assignee: "cobark@google.com",
+        vector: "local_no_privileges_required",
+        service_privilege: "privileged",
+        users: "multi_user",
+        fuzzed_code_usage: "shipped",
+    },
+}
+
 cc_fuzz {
     name: "readfromvalue_fuzzer",
+    defaults: ["audio_utils_fuzz_defaults"],
     srcs: [
         "readfromvalue_fuzzer.cpp",
     ],
@@ -13,16 +30,12 @@ cc_fuzz {
     header_libs: [
         "libaudioeffects",
     ],
-    fuzz_config: {
-        componentid: 330367,
-        hotlists: ["4593311"],
-        triage_assignee: "cobark@google.com",
-    },
     host_supported: false,
 }
 
 cc_fuzz {
     name: "log_fuzzer",
+    defaults: ["audio_utils_fuzz_defaults"],
     srcs: [
         "log_fuzzer.cpp",
     ],
@@ -37,32 +50,24 @@ cc_fuzz {
         "-Wextra",
         "-Wno-format-security",
     ],
-    fuzz_config: {
-        componentid: 330367,
-        hotlists: ["4593311"],
-        triage_assignee: "cobark@google.com",
-    },
     host_supported: false,
 }
 
 cc_fuzz {
     name: "adjust_channels_fuzzer",
+    defaults: ["audio_utils_fuzz_defaults"],
     srcs: [
         "adjust_channels_fuzzer.cpp",
     ],
     static_libs: [
         "libaudioutils",
     ],
-    fuzz_config: {
-        componentid: 330367,
-        hotlists: ["4593311"],
-        triage_assignee: "cobark@google.com",
-    },
     host_supported: false,
 }
 
 cc_fuzz {
     name: "adjust_channels_non_destructive_fuzzer",
+    defaults: ["audio_utils_fuzz_defaults"],
     srcs: [
         "adjust_channels_non_destructive_fuzzer.cpp",
     ],
@@ -71,32 +76,24 @@ cc_fuzz {
         "libcutils",
         "liblog",
     ],
-    fuzz_config: {
-        componentid: 330367,
-        hotlists: ["4593311"],
-        triage_assignee: "cobark@google.com",
-    },
     host_supported: false,
 }
 
 cc_fuzz {
     name: "add_fuzzer",
+    defaults: ["audio_utils_fuzz_defaults"],
     srcs: [
         "add_fuzzer.cpp",
     ],
     shared_libs: [
         "libaudioutils",
     ],
-    fuzz_config: {
-        componentid: 330367,
-        hotlists: ["4593311"],
-        triage_assignee: "cobark@google.com",
-    },
     host_supported: false,
 }
 
 cc_fuzz {
     name: "audio_utils_fifo_fuzzer",
+    defaults: ["audio_utils_fuzz_defaults"],
     srcs: [
         "audio_utils_fifo_fuzzer.cpp",
     ],
@@ -106,16 +103,12 @@ cc_fuzz {
     shared_libs: [
         "libaudioutils",
     ],
-    fuzz_config: {
-        componentid: 330367,
-        hotlists: ["4593311"],
-        triage_assignee: "cobark@google.com",
-    },
     host_supported: false,
 }
 
 cc_fuzz {
     name: "write_fuzzer",
+    defaults: ["audio_utils_fuzz_defaults"],
     srcs: [
         "write_fuzzer.cpp",
     ],
@@ -125,16 +118,12 @@ cc_fuzz {
     static_libs: [
         "libFuzzer",
     ],
-    fuzz_config: {
-        componentid: 330367,
-        hotlists: ["4593311"],
-        triage_assignee: "cobark@google.com",
-    },
     host_supported: false,
 }
 
 cc_fuzz {
     name: "set_fuzzer",
+    defaults: ["audio_utils_fuzz_defaults"],
     srcs: [
         "set_fuzzer.cpp",
     ],
@@ -143,10 +132,5 @@ cc_fuzz {
         "libcutils",
         "liblog",
     ],
-    fuzz_config: {
-        componentid: 330367,
-        hotlists: ["4593311"],
-        triage_assignee: "cobark@google.com",
-    },
     host_supported: false,
 }
