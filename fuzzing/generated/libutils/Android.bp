@@ -2,8 +2,25 @@ package {
     default_team: "trendy_team_attack_tools",
 }
 
+cc_defaults {
+    name: "libutils_generated_fuzz_defaults",
+    fuzz_config: {
+        cc: [
+            "cobark@google.com",
+        ],
+        componentid: 330367,
+        hotlists: ["4593311"],
+        triage_assignee: "cobark@google.com",
+        vector: "local_no_privileges_required",
+        service_privilege: "privileged",
+        users: "multi_user",
+        fuzzed_code_usage: "shipped",
+    },
+}
+
 cc_fuzz {
     name: "libutils_native_handle_create_fuzzer",
+    defaults: ["libutils_generated_fuzz_defaults"],
     srcs: [
         "create_fuzzer.cpp",
     ],
@@ -20,16 +37,12 @@ cc_fuzz {
         "-Werror",
         "-Wextra",
     ],
-    fuzz_config: {
-        componentid: 330367,
-        hotlists: ["4593311"],
-        triage_assignee: "cobark@google.com",
-    },
     host_supported: false,
 }
 
 cc_fuzz {
     name: "libutils_sorted_vector_erase_fuzzer",
+    defaults: ["libutils_generated_fuzz_defaults"],
     srcs: [
         "erase_fuzzer.cpp",
     ],
@@ -46,16 +59,12 @@ cc_fuzz {
         "libbase",
         "libcutils",
     ],
-    fuzz_config: {
-        componentid: 330367,
-        hotlists: ["4593311"],
-        triage_assignee: "cobark@google.com",
-    },
     host_supported: false,
 }
 
 cc_fuzz {
     name: "libutils_sorted_vector_remove_fuzzer",
+    defaults: ["libutils_generated_fuzz_defaults"],
     srcs: [
         "remove_fuzzer.cpp",
     ],
@@ -70,10 +79,5 @@ cc_fuzz {
         "-Werror",
         "-Wextra",
     ],
-    fuzz_config: {
-        componentid: 330367,
-        hotlists: ["4593311"],
-        triage_assignee: "cobark@google.com",
-    },
     host_supported: false,
 }
