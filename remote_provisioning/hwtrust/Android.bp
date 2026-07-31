@@ -94,11 +94,16 @@ rust_binary {
 rust_test {
     name: "hwtrust_tests",
     defaults: ["hwtrust_defaults"],
+    test_suites: ["general-tests"],
+    rustlibs: [
+        "libtempfile",
+    ],
 }
 
 rust_test {
     name: "hwtrust_cli_tests",
     host_supported: true,
+    test_suites: ["general-tests"],
     srcs: ["tests/hwtrust_cli.rs"],
     data: [":testdata"],
     data_bins: ["hwtrust"],
