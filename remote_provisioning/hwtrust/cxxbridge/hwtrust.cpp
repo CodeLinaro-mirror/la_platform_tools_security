@@ -16,6 +16,8 @@ rust::DiceChainKind convertKind(DiceChain::Kind kind) {
       return rust::DiceChainKind::Vsr15;
     case DiceChain::Kind::kVsr16:
       return rust::DiceChainKind::Vsr16;
+    case DiceChain::Kind::kVsr18:
+      return rust::DiceChainKind::Vsr18;
   }
 }
 
