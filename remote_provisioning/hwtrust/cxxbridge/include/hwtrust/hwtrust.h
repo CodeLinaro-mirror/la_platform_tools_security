@@ -24,6 +24,7 @@ public:
     kVsr14,
     kVsr15,
     kVsr16,
+    kVsr18,
   };
 
   static Result<DiceChain> Verify(

@@ -1277,6 +1277,7 @@ mod tests {
             ("android.14", ProfileVersion::Android14),
             ("android.15", ProfileVersion::Android15),
             ("android.16", ProfileVersion::Android16),
+            ("android.18", ProfileVersion::Android18),
         ];
         for (profile_name, expected_version) in test_cases {
             let mut fields = valid_payload_fields();
