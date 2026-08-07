@@ -16,7 +16,7 @@ use std::str::FromStr;
 /// minimum profile version required for the AOSP/AVF portion of the DICE chain.
 ///
 /// Since the AVF portion follows the vendor portion, its version is always higher.
-const AVF_DICE_PROFILE_VERSION: ProfileVersion = ProfileVersion::Android16;
+const AVF_DICE_PROFILE_VERSION: ProfileVersion = ProfileVersion::Android18;
 
 #[allow(clippy::needless_maybe_sized)]
 #[allow(unsafe_op_in_unsafe_fn)]
